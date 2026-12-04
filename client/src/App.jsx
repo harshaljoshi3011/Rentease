@@ -11,7 +11,9 @@ import {
 import Navbar from './components/Navbar';
 import ProductCard, { calculateDiscountedRent } from './components/ProductCard';
 import CartDrawer from './components/CartDrawer';
+import AuthModal from './components/AuthModal';
 import { LOCAL_PRODUCTS } from './data/fallbackProducts';
+import { supabase } from './supabaseClient';
 
 function getSessionId() {
   let id = localStorage.getItem('rentease_session');
@@ -28,6 +30,10 @@ export default function App() {
   const [cartItems, setCartItems] = useState([]);
   const [dbStatus, setDbStatus] = useState('api-ready');
 
+  // Auth State
+  const [user, setUser] = useState(null);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+
   // Filter & Sort States
   const [selectedCity, setSelectedCity] = useState('Pune');
   const [activeCategory, setActiveCategory] = useState('All');
@@ -43,7 +49,32 @@ export default function App() {
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(''), 2600);
+    setTimeout(() => setToastMessage(''), 2800);
+  };
+
+  // Monitor Supabase Auth Session
+  useEffect(() => {
+    if (!supabase) return;
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+    });
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setUser(null);
+    showToast('Logged out successfully');
   };
 
   // Load initial inventory, health status, and cart from Express API
@@ -108,7 +139,7 @@ export default function App() {
     return list;
   }, [products, activeCategory, activeSubCategory, searchQuery, maxRent, sortBy]);
 
-  // Cart Workflows (Express API + resilient local state)
+  // Cart Workflows
   const handleAddToCart = async (product, tenureMonths = 6) => {
     try {
       const res = await fetch('/api/cart', {
@@ -129,7 +160,6 @@ export default function App() {
       }
     } catch (_) {}
 
-    // Local fallback if API is unreachable
     setCartItems((prev) => {
       const existing = prev.find(
         (i) => i.product_id === product.id && i.tenure_months === tenureMonths
@@ -212,7 +242,10 @@ export default function App() {
     setCartItems((prev) => prev.filter((i) => i.id !== itemId));
   };
 
+  // Save order to Express API & Supabase PostgreSQL (if configured & logged in)
   const handleCheckout = async (orderPayload) => {
+    let confirmedOrder = null;
+
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -225,19 +258,41 @@ export default function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        setCartItems([]);
-        return data.order;
+        confirmedOrder = data.order;
       }
     } catch (_) {}
 
+    if (!confirmedOrder) {
+      confirmedOrder = {
+        orderCode: 'RE-' + Math.floor(100000 + Math.random() * 900000),
+        customerName: orderPayload.customerName,
+        city: orderPayload.city,
+        totalMonthlyRent: orderPayload.totalMonthlyRent,
+        totalDeposit: orderPayload.totalDeposit
+      };
+    }
+
+    if (supabase && user?.id && user.id !== 'demo-user') {
+      try {
+        await supabase.from('rental_orders').insert([
+          {
+            order_code: confirmedOrder.orderCode,
+            user_id: user.id,
+            customer_name: orderPayload.customerName,
+            customer_email: orderPayload.customerEmail || user.email,
+            customer_phone: orderPayload.customerPhone,
+            delivery_address: orderPayload.deliveryAddress,
+            city: orderPayload.city,
+            total_monthly_rent: orderPayload.totalMonthlyRent,
+            total_deposit: orderPayload.totalDeposit,
+            items: cartItems
+          }
+        ]);
+      } catch (_) {}
+    }
+
     setCartItems([]);
-    return {
-      orderCode: 'RE-' + Math.floor(100000 + Math.random() * 900000),
-      customerName: orderPayload.customerName,
-      city: orderPayload.city,
-      totalMonthlyRent: orderPayload.totalMonthlyRent,
-      totalDeposit: orderPayload.totalDeposit
-    };
+    return confirmedOrder;
   };
 
   const totalCartUnits = cartItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -252,6 +307,9 @@ export default function App() {
         cartCount={totalCartUnits}
         onOpenCart={() => setIsCartOpen(true)}
         dbStatus={dbStatus}
+        user={user}
+        onOpenAuth={() => setIsAuthOpen(true)}
+        onLogout={handleLogout}
       />
 
       {/* Hero Banner */}
@@ -262,11 +320,11 @@ export default function App() {
               <Sparkles size={14} /> Flexible 3, 6 &amp; 12-Month Plans in {selectedCity}
             </span>
             <h1>
-              Furnish Your Home Without the <span>Heavy Upfront Cost.</span>
+              Make yourself at home. <span>Skip the big spend.</span>
             </h1>
             <p>
-              Rent curated living room furniture, appliances, and complete 1BHK combos with
-              48-hour doorstep installation, free relocation, and zero maintenance fees.
+              Thoughtfully chosen furniture and everyday essentials, delivered to your
+              door. Keep what you love, change what you need, and make your space yours.
             </p>
             <div className="hero-cta-row">
               <a href="#catalog" className="hero-primary-btn">
@@ -313,6 +371,18 @@ export default function App() {
 
       {/* Main Catalog & Filter Controls */}
       <main id="catalog" className="container catalog-section">
+        <div className="catalog-intro">
+          <div>
+            <span className="section-eyebrow">THE RENT EASE EDIT</span>
+            <h2>Good living, on your terms.</h2>
+            <p>Find the pieces that make a place feel like home.</p>
+          </div>
+          <div className="catalog-note">
+            <Sparkles size={17} />
+            <span>Flexible plans. Thoughtful living.</span>
+          </div>
+        </div>
+
         <div className="category-tabs">
           {['All', 'Furniture', 'Appliances', 'Packages'].map((cat) => (
             <button
@@ -462,6 +532,18 @@ export default function App() {
         </div>
       )}
 
+      {/* Supabase Auth Modal */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onAuthSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          showToast(
+            `Welcome, ${loggedInUser.user_metadata?.full_name || loggedInUser.email}!`
+          );
+        }}
+      />
+
       {/* Cart & Checkout Drawer */}
       <CartDrawer
         isOpen={isCartOpen}
@@ -482,7 +564,8 @@ export default function App() {
           <div>
             <strong>RentEase</strong> — Furniture &amp; Appliance Rental Platform
           </div>
-          <div>Built with React.js · Node.js · Express.js · MySQL · CSS3</div>
+          <div>Built with React.js · Node.js · Express.js · Supabase · MySQL · CSS3</div>
+          <div className="creator-credit">CREATED BY HARSHAL JOSHI</div>
         </div>
       </footer>
     </div>

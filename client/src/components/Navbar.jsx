@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShoppingBag, Search, MapPin, Sparkles } from 'lucide-react';
+import { ShoppingBag, Search, MapPin, Sparkles, UserCheck, LogOut } from 'lucide-react';
 
 export default function Navbar({
   selectedCity,
@@ -8,7 +8,10 @@ export default function Navbar({
   setSearchQuery,
   cartCount,
   onOpenCart,
-  dbStatus
+  dbStatus,
+  user,
+  onOpenAuth,
+  onLogout
 }) {
   const cities = ['Pune', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Delhi NCR'];
 
@@ -58,8 +61,22 @@ export default function Navbar({
         <div className="nav-actions">
           <span className="db-pill" title="Backend & Database Status">
             <span className="dot" />
-            {dbStatus === 'mysql-connected' ? 'MySQL Live' : 'API Ready'}
+            {dbStatus === 'mysql-connected' ? 'MySQL Live' : 'Supabase Ready'}
           </span>
+
+          {user ? (
+            <div className="user-chip">
+              <UserCheck size={15} className="accent-icon" />
+              <span>{user.user_metadata?.full_name || user.email?.split('@')[0]}</span>
+              <button className="logout-btn" onClick={onLogout} title="Logout">
+                <LogOut size={14} />
+              </button>
+            </div>
+          ) : (
+            <button className="login-nav-btn" onClick={onOpenAuth}>
+              Login / Sign Up
+            </button>
+          )}
 
           <button className="cart-btn" onClick={onOpenCart}>
             <ShoppingBag size={18} />
